@@ -1,13 +1,13 @@
 /* Library - book tracker
-   Single-page hash-routed app. Storage: Google Drive appDataFolder.
+   Single-page hash-routed app. 
+   Storage: Google Drive appDataFolder.
    Local working copy in localStorage, synced to Drive after each edit.
 */
 (() => {
 'use strict';
 
 // ============ CONFIGURATION ============
-// Paste your Google Cloud OAuth Client ID here.
-// Ends in .apps.googleusercontent.com — see README for setup.
+// Google Cloud OAuth Client ID. See README for setup.
 const GOOGLE_CLIENT_ID = '289924269816-am9fec1ve1u0hsri47gc82r2sm6cfltn.apps.googleusercontent.com';
 // =======================================
 
@@ -24,6 +24,21 @@ const fmtDate = (iso) => {
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 };
+function asGenres(value) {
+  const values = Array.isArray(value)
+    ? value
+    : String(value || '').split(/[,\n]/);
+
+  return [...new Set(
+    values.map(g => String(g).trim()).filter(Boolean)
+  )];
+}
+
+function allGenres() {
+  return [...new Set(
+    State.books.flatMap(b => asGenres(b.genre))
+  )].sort((a, b) => a.localeCompare(b));
+}
 const RATING_LABELS = { 1: 'Ok', 2: 'Good', 3: 'Loved', 4: 'Favourite' };
 const debounce = (fn, ms = 300) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 const toast = (msg, ms = 1800) => {
@@ -349,6 +364,14 @@ async function loadBooks() {
   // silently dropped just because a stale remote didn't include it.
   State.books = mergeById(localBooks, remoteBooks);
   State.challenges = mergeById(localChallenges || [], remoteChallenges || []);
+    // Convert existing genre strings to arrays
+  State.books.forEach(book => {
+    const genres = asGenres(book.genre);
+    if (JSON.stringify(genres) !== JSON.stringify(book.genre)) {
+      book.genre = genres;
+      State.dirty = true;
+    }
+  });
   if (!localChallenges && !remoteChallenges) State.challenges = undefined;
 
   // Dirty is preserved from local; local is authoritative for pending edits.
@@ -416,7 +439,7 @@ function getBook(id) { return State.books.find(b => b.id === id); }
 // ---------- header ----------
 function setHeader({ title = 'Library', back = false, backHash = null, right = '' } = {}) {
   const titleHtml = title === 'Library'
-    ? `<img src="logo.png" alt="Library" class="header-logo">`
+    ? `<img src="./assets/images/logo.png" alt="Library" class="header-logo">`
     : esc(title);
   // backHash overrides history.back() so we can force navigation somewhere specific.
   const backAction = backHash
@@ -654,7 +677,9 @@ function bookRow(b) {
   const metaBits = [];
   if (b.status === 'read' && b.dateRead) metaBits.push(fmtDate(b.dateRead));
   if (b.medium === 'audio') metaBits.push('audio');
-  if (b.genre) metaBits.push(esc(b.genre));
+  if (asGenres(b.genre).length) {
+    metaBits.push(asGenres(b.genre).map(esc).join(', '));
+  }
   return `
     <li class="book-row" onclick="location.hash='#/book/${attr(b.id)}'">
       ${coverHtml(b)}
@@ -685,7 +710,7 @@ function applyFilter(books) {
     out = out.filter(b =>
       (b.title || '').toLowerCase().includes(q) ||
       (b.author || '').toLowerCase().includes(q) ||
-      (b.genre || '').toLowerCase().includes(q) ||
+      asGenres(b.genre).some(g => g.toLowerCase().includes(q)) ||
       (b.location || '').toLowerCase().includes(q)
     );
   }
@@ -742,7 +767,9 @@ function viewDetail(id) {
   if (b.pageCount) meta.push(['Pages', String(b.pageCount)]);
   if (b.publicationDate) meta.push(['Published', fmtDate(b.publicationDate)]);
   if (b.location) meta.push(['Location', esc(b.location)]);
-  if (b.genre) meta.push(['Genre', esc(b.genre)]);
+  if (asGenres(b.genre).length) {
+    meta.push(['Genre', asGenres(b.genre).map(esc).join(', ')]);
+  }
   if (b.status === 'read' && b.rating) meta.push(['Rating', renderRating(b.rating, true)]);
   if (b.status === 'tbr') meta.push(['Status', b.bookmarked ? 'TBR · bookmarked' : 'TBR']);
   if (b.status === 'dnf') meta.push(['Status', 'Did not finish']);
@@ -851,7 +878,16 @@ function viewEdit(id) {
       </div>
       <div class="field">
         <label>Genre</label>
-        <input name="genre" value="${attr(b.genre||'')}" autocomplete="off" placeholder="e.g. Love, Time-travel, Non-fiction">
+        <div class="genre-picker">
+          <div class="genre-tags" data-genre-tags></div>
+          <input type="text" data-genre-input list="genre-options" autocomplete="off"
+            placeholder="Type a genre and press Enter">
+          <datalist id="genre-options">
+            ${allGenres().map(g => `<option value="${attr(g)}">`).join('')}
+          </datalist>
+          <input type="hidden" name="genre" value="${attr(asGenres(b.genre).join(','))}">
+        </div>
+        <small>Press Enter or comma to add each genre.</small>
       </div>
       <div class="field">
         <label>Notes</label>
@@ -868,6 +904,55 @@ function viewEdit(id) {
       </div>
     </form>
   `;
+    // genre picker
+  const genreInput = $('[data-genre-input]');
+  const genreTags = $('[data-genre-tags]');
+  const genreHidden = $('[name="genre"]');
+  let selectedGenres = asGenres(b.genre);
+
+  const renderGenreTags = () => {
+    genreTags.innerHTML = selectedGenres.map((genre, i) => `
+      <span class="genre-tag">
+        ${esc(genre)}
+        <button type="button" data-remove-genre="${i}" aria-label="Remove ${attr(genre)}">×</button>
+      </span>
+    `).join('');
+
+    genreHidden.value = selectedGenres.join(',');
+  };
+
+  const addGenre = (value) => {
+    const genre = value.trim().replace(/,$/, '').trim();
+    if (!genre) return;
+
+    if (!selectedGenres.some(g => g.toLowerCase() === genre.toLowerCase())) {
+      selectedGenres.push(genre);
+    }
+
+    genreInput.value = '';
+    renderGenreTags();
+  };
+
+  genreInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ',') {
+      e.preventDefault();
+      addGenre(genreInput.value);
+    }
+  });
+
+  genreInput.addEventListener('change', () => {
+    addGenre(genreInput.value);
+  });
+
+  genreTags.addEventListener('click', e => {
+    const button = e.target.closest('[data-remove-genre]');
+    if (!button) return;
+
+    selectedGenres.splice(Number(button.dataset.removeGenre), 1);
+    renderGenreTags();
+  });
+
+  renderGenreTags();
   // segments
   $$('[data-status]').forEach(btn => btn.onclick = () => {
     $$('[data-status]').forEach(x => x.classList.remove('on'));
@@ -1003,7 +1088,7 @@ function viewEdit(id) {
       pageCount: +(fd.get('pageCount') || 0) || null,
       publicationDate: (fd.get('publicationDate') || null) || null,
       location: (fd.get('location') || '').trim() || null,
-      genre: (fd.get('genre') || '').trim() || null,
+      genre: asGenres(fd.get('genre')),
       notes: (fd.get('notes') || '').trim() || null,
       quotes: ((qWrap._quotes) || []).map(q => q.trim()).filter(Boolean),
     });
@@ -1178,11 +1263,16 @@ async function geocode(q) {
 
 // ---------- stats ----------
 function viewStats() {
-  setHeader({ title: 'Stats' });
+  setHeader({
+    title: 'Stats',
+    right: `<button class="icon-btn" onclick="exportData()" aria-label="Export data" title="Export data">
+      <svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4"/></svg>
+    </button>`
+  });
   const read = State.books.filter(b => b.status === 'read' && b.dateRead).slice().sort((a, b) => a.dateRead.localeCompare(b.dateRead));
   const thisYear = new Date().getFullYear();
 
-  const physicalAll = read.filter(b => b.medium !== 'audio');
+  const physicalAll = read.filter(b => b.medium === 'book');
   const audioAll = read.filter(b => b.medium === 'audio');
   const physicalThisYear = physicalAll.filter(b => b.dateRead.startsWith(String(thisYear)));
   const audioThisYear = audioAll.filter(b => b.dateRead.startsWith(String(thisYear)));
@@ -1260,6 +1350,29 @@ function viewStats() {
   `;
   renderSyncBanner();
 }
+
+// ---------- export data ----------
+function exportData() {
+  const data = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    books: State.books,
+    challenges: State.challenges || []
+  };
+
+  const blob = new Blob(
+    [JSON.stringify(data, null, 2)],
+    { type: 'application/json' }
+  );
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `library-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+window.exportData = exportData;
 
 // ---------- map ----------
 function viewMap() {
@@ -1402,7 +1515,9 @@ function challengeProgress(ch) {
     }
     case 'genre': {
       const target = (ch.target || '').toLowerCase().trim();
-      const matches = books.filter(b => (b.genre || '').toLowerCase().includes(target));
+      const matches = books.filter(b =>
+        asGenres(b.genre).some(g => g.toLowerCase().includes(target))
+      );
       const read = matches.filter(b => b.status === 'read').length;
       return { done: read, total: matches.length, list: matches };
     }

@@ -6,16 +6,24 @@
 //   - Static images (icons, manifest): cache-first (rarely change).
 //   - Cross-origin (Open Library, Google Books, Nominatim, GitHub API, OSM tiles, Leaflet CDN): pass through, not cached.
 
-const VERSION = 'lib-v7';
+const VERSION = 'lib-v8';
 const SHELL = [
   './',
   './index.html',
   './app.js',
   './manifest.json',
-  './icon.png',
-  './logo.png',
-  './icon-192.png',
-  './icon-512.png',
+  './css/styles.css',
+  './books.json',
+
+  // Images
+  './assets/images/logo.png',
+  './assets/images/icon.png',
+  './assets/images/favicon-32.png',
+  './assets/images/icon-192.png',
+  './assets/images/icon-512.png',
+  './assets/images/icon-192-maskable.png',
+  './assets/images/icon-512-maskable.png',
+  './assets/images/apple-touch-icon.png',
 ];
 
 self.addEventListener('install', (e) => {
