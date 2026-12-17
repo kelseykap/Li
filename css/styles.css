@@ -450,3 +450,68 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 .genre-option:hover {
   background: var(--surface-2);
 }
+
+.genre-input-row {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.genre-input-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.genre-input-row button {
+  width: 40px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 22px;
+  cursor: pointer;
+}
+
+.genre-tag-display {
+  display: inline-flex;
+  margin: 2px 4px 2px 0;
+  cursor: default;
+  vertical-align: middle;
+}
+
+.genre-tag-display button {
+  display: none;
+}
+
+/* Challenge book selector */
+.challenge-book-picker {
+  position: relative;
+  margin-top: 10px;
+}
+
+.challenge-book-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  margin-bottom: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.challenge-book-row span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.challenge-book-row button {
+  flex-shrink: 0;
+  border: 0;
+  background: none;
+  color: var(--text-soft);
+  cursor: pointer;
+  font-size: 20px;
+}

@@ -796,7 +796,9 @@ function viewDetail(id) {
   if (b.publicationDate) meta.push(['Published', fmtDate(b.publicationDate)]);
   if (b.location) meta.push(['Location', esc(b.location)]);
   if (asGenres(b.genre).length) {
-    meta.push(['Genre', asGenres(b.genre).map(esc).join(', ')]);
+    meta.push(['Genre', asGenres(b.genre).map(g =>
+      `<span class="genre-tag genre-tag-display">${esc(g)}</span>`
+    ).join(' ')]);
   }
   if (b.status === 'read' && b.rating) meta.push(['Rating', renderRating(b.rating, true)]);
   if (b.status === 'tbr') meta.push(['Status', b.bookmarked ? 'TBR · bookmarked' : 'TBR']);
@@ -826,6 +828,10 @@ window._toggleBookmark = (id) => {
 
 function viewEdit(id) {
   const isNew = !id;
+  const returnTo = sessionStorage.getItem('challengeReturnTo');
+  const newBookTitle = isNew && returnTo
+    ? sessionStorage.getItem('challengeNewBookTitle') || ''
+    : '';
   const b = isNew
     ? { id: uid(), title: '', author: '', status: 'tbr', medium: 'book', quotes: [], bookmarked: false, rating: null }
     : Object.assign({ quotes: [] }, getBook(id));
@@ -840,7 +846,7 @@ function viewEdit(id) {
     <form class="form" onsubmit="event.preventDefault();window._saveBook();" id="bookForm">
       <div class="field">
         <label>Title</label>
-        <input name="title" value="${attr(b.title)}" autocomplete="off" required>
+        <input name="title" value="${attr(isNew ? newBookTitle : b.title)}" autocomplete="off" required>
       </div>
       <div class="field">
         <label>Author</label>
@@ -908,8 +914,11 @@ function viewEdit(id) {
         <label>Genre</label>
         <div class="genre-picker">
           <div class="genre-tags" data-genre-tags></div>
-          <input type="text" data-genre-input autocomplete="off"
-            placeholder="Type or select a genre">
+          <div class="genre-input-row">
+            <input type="text" data-genre-input autocomplete="off"
+              placeholder="Type or select a genre">
+            <button type="button" data-add-genre aria-label="Add genre">+</button>
+          </div>
           <div class="genre-dropdown" data-genre-dropdown hidden></div>
           <input type="hidden" name="genre" value="${attr(asGenres(b.genre).join(','))}">
         </div>
@@ -982,6 +991,13 @@ function viewEdit(id) {
   };
 
   genreInput.addEventListener('input', renderGenreDropdown);
+
+  const addGenreButton = $('[data-add-genre]');
+
+  addGenreButton.addEventListener('click', () => {
+    addGenre(genreInput.value);
+    genreInput.focus();
+  });
 
   genreInput.addEventListener('keydown', e => {
     if (e.key === 'Enter' || e.key === ',') {
@@ -1168,7 +1184,30 @@ function viewEdit(id) {
     }
     upsertBook(updated);
     toast('Saved');
-    location.hash = `#/book/${updated.id}`;
+
+    if (returnTo) {
+      let draftItems = [];
+
+      try {
+        draftItems = JSON.parse(
+          sessionStorage.getItem('challengeDraftItems') || '[]'
+        );
+      } catch {}
+
+      draftItems.push({
+        bookId: updated.id,
+        text: updated.title,
+        done: false
+      });
+
+      sessionStorage.setItem('challengeDraftItems', JSON.stringify(draftItems));
+      sessionStorage.removeItem('challengeNewBookTitle');
+      sessionStorage.removeItem('challengeReturnTo');
+
+      location.hash = returnTo;
+    } else {
+      location.hash = `#/book/${updated.id}`;
+    }
   };
 }
 
@@ -1535,10 +1574,21 @@ function challengeProgress(ch) {
   switch (ch.type) {
     case 'checklist': {
       const items = (ch.items || []).map(it => {
-        const match = books.find(b => normTitle(b.title) === normTitle(it.text));
-        const done = match ? match.status === 'read' : !!it.done;
-        return { text: it.text || '', done, match };
+        const match = it.bookId
+          ? books.find(b => b.id === it.bookId)
+          : books.find(b => normTitle(b.title) === normTitle(it.text));
+
+        const done = match
+          ? match.status === 'read'
+          : !!it.done;
+
+        return {
+          text: match ? match.title : (it.text || ''),
+          done,
+          match
+        };
       });
+
       const done = items.filter(it => it.done).length;
       return { done, total: items.length, items };
     }
@@ -1615,7 +1665,7 @@ function challengeCard(ch) {
         ? `<ul class="ch-list">
             ${p.items.map((it, i) => `
               <li>
-                <span class="mark" onclick="event.stopPropagation();window._toggleChecklistItem('${attr(ch.id)}', ${i})" style="cursor:pointer">${it.done ? '✓' : '○'}</span>
+                <span class="mark" ${it.match ? '' : `onclick="event.stopPropagation();window._toggleChecklistItem('${attr(ch.id)}', ${i})" style="cursor:pointer"`}>${it.done ? '✓' : '○'}</span>
                 <span class="title ${it.done?'done':''}" ${it.match ? `onclick="event.stopPropagation();location.hash='#/book/${attr(it.match.id)}'" style="cursor:pointer"` : ''}>${esc(it.text)}</span>
                 ${it.match ? `<span class="ch-status-pill ${it.match.status==='read'?'read':''}">${it.match.status==='read'?'read':'tbr'}</span>` : '<span></span>'}
               </li>`).join('')}
@@ -1691,6 +1741,7 @@ function challengeCard(ch) {
 
 function viewChallengeEdit(id) {
   const isNew = !id;
+  const returnTo = sessionStorage.getItem('challengeReturnTo');
   const ch = isNew
     ? { id: 'ch_' + uid(), type: 'checklist', name: '', description: '', target: '', items: [] }
     : Object.assign({ items: [] }, (State.challenges || []).find(c => c.id === id));
@@ -1721,8 +1772,15 @@ function viewChallengeEdit(id) {
         <input name="target" value="${attr(ch.target||'')}" placeholder="e.g. Margaret Atwood">
       </div>
       <div class="field" id="itemsField" style="${ch.type==='checklist'?'':'display:none'}">
-        <label>Items <span style="text-transform:none;color:var(--text-mute)">(one per line — titles auto-link to your library)</span></label>
-        <textarea name="items" id="itemsTa" rows="8" placeholder="e.g.&#10;The Safekeep&#10;Orbital&#10;James">${esc((ch.items||[]).map(it => it.text).join('\n'))}</textarea>
+        <label>Books in this challenge</label>
+        <div id="challengeBookList"></div>
+        <input type="hidden" name="items" id="challengeItems">
+        <div class="challenge-book-picker">
+          <input type="text" id="challengeBookSearch"
+            placeholder="Search your library to add a book..." autocomplete="off">
+          <div id="challengeBookSuggestions" class="genre-dropdown" hidden></div>
+        </div>
+        <small>Select books from your library. Use the search to find and add them.</small>
       </div>
       <div class="field">
         <label>Description</label>
@@ -1740,6 +1798,119 @@ function viewChallengeEdit(id) {
     $('#itemsField').style.display = t === 'checklist' ? '' : 'none';
     $('#targetHint').textContent = t === 'author' ? '(author name)' : '(genre name — substring match)';
   };
+    // Challenge book selector
+  const bookList = $('#challengeBookList');
+  const bookSearch = $('#challengeBookSearch');
+  const bookSuggestions = $('#challengeBookSuggestions');
+  const itemsHidden = $('#challengeItems');
+
+  let selectedItems = (ch.items || []).map(it => {
+    const book = it.bookId
+      ? State.books.find(b => b.id === it.bookId)
+      : State.books.find(b => normTitle(b.title) === normTitle(it.text));
+
+    return {
+      bookId: book ? book.id : (it.bookId || null),
+      text: book ? book.title : (it.text || ''),
+      done: !!it.done
+    };
+  });
+
+  const draftItems = sessionStorage.getItem('challengeDraftItems');
+
+  if (draftItems) {
+    try {
+      selectedItems = JSON.parse(draftItems);
+    } catch {}
+    sessionStorage.removeItem('challengeDraftItems');
+  }
+
+  function renderChallengeBooks() {
+    bookList.innerHTML = selectedItems.map((item, index) => {
+      const book = State.books.find(b => b.id === item.bookId);
+
+      return `
+        <div class="challenge-book-row">
+          <span>${esc(book ? book.title : item.text)}</span>
+          <button type="button" data-remove-challenge-book="${index}"
+            aria-label="Remove book">×</button>
+        </div>
+      `;
+    }).join('');
+
+    itemsHidden.value = JSON.stringify(selectedItems);
+  }
+
+  function renderBookSuggestions() {
+    const query = bookSearch.value.trim().toLowerCase();
+
+    if (!query) {
+      bookSuggestions.hidden = true;
+      return;
+    }
+
+    const matches = State.books.filter(book =>
+      `${book.title || ''} ${book.author || ''}`.toLowerCase().includes(query) &&
+      !selectedItems.some(item => item.bookId === book.id)
+    );
+
+    bookSuggestions.innerHTML = `
+      ${matches.map(book => `
+        <button type="button" class="genre-option"
+          data-add-challenge-book="${attr(book.id)}">
+          ${esc(book.title)}${book.author ? ` — ${esc(book.author)}` : ''}
+        </button>
+      `).join('')}
+      <button type="button" class="genre-option"
+        data-create-challenge-book>
+        + Add "${esc(bookSearch.value.trim())}" as a new book
+      </button>
+    `;
+
+    bookSuggestions.hidden = false;
+  }
+
+  bookSearch.addEventListener('input', renderBookSuggestions);
+
+  bookSuggestions.addEventListener('click', e => {
+    const option = e.target.closest('[data-add-challenge-book]');
+    if (!option) return;
+
+    const book = State.books.find(b => b.id === option.dataset.addChallengeBook);
+    if (!book) return;
+
+    selectedItems.push({
+      bookId: book.id,
+      text: book.title,
+      done: false
+    });
+
+    bookSearch.value = '';
+    bookSuggestions.hidden = true;
+    renderChallengeBooks();
+    bookSearch.focus();
+  });
+
+    bookSuggestions.addEventListener('click', e => {
+    const createButton = e.target.closest('[data-create-challenge-book]');
+    if (!createButton) return;
+
+    sessionStorage.setItem('challengeReturnTo', location.hash);
+    sessionStorage.setItem('challengeDraftItems', JSON.stringify(selectedItems));
+    sessionStorage.setItem('challengeNewBookTitle', bookSearch.value.trim());
+
+    location.hash = '#/add';
+  });
+
+  bookList.addEventListener('click', e => {
+    const button = e.target.closest('[data-remove-challenge-book]');
+    if (!button) return;
+
+    selectedItems.splice(Number(button.dataset.removeChallengeBook), 1);
+    renderChallengeBooks();
+  });
+
+  renderChallengeBooks();
 }
 
 window._saveChallenge = () => {
@@ -1760,14 +1931,11 @@ window._saveChallenge = () => {
   const target = (fd.get('target') || '').trim();
   if (target) updated.target = target;
   if (type === 'checklist') {
-    // Preserve done state for items that still exist (match by text)
-    const existing = (State.challenges || []).find(c => c.id === finalId);
-    const oldItems = existing && existing.items ? existing.items : [];
-    const newTexts = (fd.get('items') || '').split('\n').map(s => s.trim()).filter(Boolean);
-    updated.items = newTexts.map(text => {
-      const prior = oldItems.find(it => (it.text || '').trim() === text);
-      return { text, done: prior ? !!prior.done : false };
-    });
+    try {
+      updated.items = JSON.parse(fd.get('items') || '[]');
+    } catch {
+      updated.items = [];
+    }
   }
   if (!State.challenges) State.challenges = [];
   const i = State.challenges.findIndex(c => c.id === finalId);
