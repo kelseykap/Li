@@ -35,11 +35,17 @@ function asGenres(value) {
 }
 
 function allGenres() {
-  return [...new Set([
-    ...(State.genres || []),
-    ...State.books.flatMap(b => asGenres(b.genre))
-  ])].sort((a, b) => a.localeCompare(b));
+  return [...new Set(
+    State.books.flatMap(b => asGenres(b.genre))
+  )].sort((a, b) => a.localeCompare(b));
 }
+
+function syncGenres() {
+  State.genres = [...new Set(
+    State.books.flatMap(b => asGenres(b.genre))
+  )].sort((a, b) => a.localeCompare(b));
+}
+
 function saveGenre(value) {
   const genre = String(value || '').trim();
   if (!genre) return;
@@ -450,18 +456,28 @@ function upsertBook(book) {
   book.updatedAt = nowIso();
   if (!book.id) book.id = uid();
   if (!book.createdAt) book.createdAt = nowIso();
+
   const i = State.books.findIndex(b => b.id === book.id);
-  if (i >= 0) State.books[i] = book; else State.books.unshift(book);
+  if (i >= 0) State.books[i] = book;
+  else State.books.unshift(book);
+
+  syncGenres();
+
   State.dirty = true;
   persist();
   scheduleAutoSync();
 }
+
 function deleteBook(id) {
   State.books = State.books.filter(b => b.id !== id);
+
+  syncGenres();
+
   State.dirty = true;
   persist();
   scheduleAutoSync();
 }
+
 function getBook(id) { return State.books.find(b => b.id === id); }
 
 // ---------- header ----------
@@ -962,8 +978,6 @@ function viewEdit(id) {
     const genre = value.trim().replace(/,$/, '').trim();
     if (!genre) return;
 
-    saveGenre(genre);
-
     if (!selectedGenres.some(g => g.toLowerCase() === genre.toLowerCase())) {
       selectedGenres.push(genre);
     }
@@ -1460,7 +1474,8 @@ function exportData() {
     version: 1,
     exportedAt: new Date().toISOString(),
     books: State.books,
-    challenges: State.challenges || []
+    challenges: State.challenges || [],
+    genres: State.genres || []
   };
 
   const blob = new Blob(
@@ -1547,11 +1562,16 @@ function viewMap() {
 // ---------- challenges ----------
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 const _expandedCountries = new Set();
+
 window._toggleCountry = (chId, country) => {
   const key = chId + '|' + country;
   if (_expandedCountries.has(key)) _expandedCountries.delete(key);
   else _expandedCountries.add(key);
-  if (location.hash === '#/challenges') route();
+  if (location.hash === '#/challenges') {
+    const scrollY = window.scrollY;
+    route();
+    window.scrollTo(0, scrollY);
+  }
 };
 
 function stripArticle(s) {
@@ -1961,7 +1981,11 @@ window._toggleChecklistItem = (chId, idx) => {
   State.dirty = true;
   persist();
   scheduleAutoSync();
-  if (location.hash === '#/challenges') route();
+  if (location.hash === '#/challenges') {
+    const scrollY = window.scrollY;
+    route();
+    window.scrollTo(0, scrollY);
+  }
 };
 
 window._delChallenge = (id) => {

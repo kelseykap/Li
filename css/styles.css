@@ -392,6 +392,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
   align-items: center;
   gap: 6px;
   padding: 5px 9px;
+  border: 1px solid var(--border);
   border-radius: 20px;
   background: var(--surface-2);
   color: var(--text);
@@ -503,8 +504,10 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 }
 
 .challenge-book-row span {
+  flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .challenge-book-row button {
