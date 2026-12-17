@@ -35,9 +35,22 @@ function asGenres(value) {
 }
 
 function allGenres() {
-  return [...new Set(
-    State.books.flatMap(b => asGenres(b.genre))
-  )].sort((a, b) => a.localeCompare(b));
+  return [...new Set([
+    ...(State.genres || []),
+    ...State.books.flatMap(b => asGenres(b.genre))
+  ])].sort((a, b) => a.localeCompare(b));
+}
+function saveGenre(value) {
+  const genre = String(value || '').trim();
+  if (!genre) return;
+
+  if (!State.genres.some(g => g.toLowerCase() === genre.toLowerCase())) {
+    State.genres.push(genre);
+    State.genres.sort((a, b) => a.localeCompare(b));
+    State.dirty = true;
+    persist();
+    scheduleAutoSync();
+  }
 }
 const RATING_LABELS = { 1: 'Ok', 2: 'Good', 3: 'Loved', 4: 'Favourite' };
 const debounce = (fn, ms = 300) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
@@ -57,6 +70,7 @@ const PAT_KEY = 'lib.pat.v1'; // separated so it can be wiped independently
 const State = {
   books: [],
   challenges: [],
+  genres: [],
   filter: 'all', // all | read | tbr | bookmarked
   sort: 'recent',
   sortDir: 'desc', // 'asc' | 'desc'
@@ -358,12 +372,19 @@ async function loadBooks() {
   const remoteBooks = (remote && remote.books) || [];
   const localChallenges = local && local.challenges;
   const remoteChallenges = remote && remote.challenges;
+  const localGenres = (local && local.genres) || [];
+  const remoteGenres = (remote && remote.genres) || [];
 
   // Per-item merge by id: for each book, keep whichever copy has the newer
   // updatedAt. This is safe — an entry that exists locally can NEVER be
   // silently dropped just because a stale remote didn't include it.
   State.books = mergeById(localBooks, remoteBooks);
   State.challenges = mergeById(localChallenges || [], remoteChallenges || []);
+  State.genres = [...new Set([
+    ...localGenres,
+    ...remoteGenres,
+    ...State.books.flatMap(b => asGenres(b.genre))
+  ])].sort((a, b) => a.localeCompare(b));
     // Convert existing genre strings to arrays
   State.books.forEach(book => {
     const genres = asGenres(book.genre);
@@ -375,7 +396,7 @@ async function loadBooks() {
   if (!localChallenges && !remoteChallenges) State.challenges = undefined;
 
   // Dirty is preserved from local; local is authoritative for pending edits.
-  State.dirty = !!(local && local.dirty);
+  State.dirty = !!(local && local.dirty) || State.books.some(book => !Array.isArray(book.genre));
   seedDefaultsIfNeeded();
   persist();
   State.loaded = true;
@@ -414,7 +435,14 @@ function seedDefaultsIfNeeded() {
 }
 
 function persist() {
-  const doc = { version: 2, updatedAt: nowIso(), dirty: State.dirty, books: State.books, challenges: State.challenges };
+  const doc = {
+    version: 2,
+    updatedAt: nowIso(),
+    dirty: State.dirty,
+    books: State.books,
+    challenges: State.challenges,
+    genres: State.genres || []
+  };
   localStorage.setItem(STORE_KEY, JSON.stringify(doc));
 }
 
@@ -880,14 +908,12 @@ function viewEdit(id) {
         <label>Genre</label>
         <div class="genre-picker">
           <div class="genre-tags" data-genre-tags></div>
-          <input type="text" data-genre-input list="genre-options" autocomplete="off"
-            placeholder="Type a genre and press Enter">
-          <datalist id="genre-options">
-            ${allGenres().map(g => `<option value="${attr(g)}">`).join('')}
-          </datalist>
+          <input type="text" data-genre-input autocomplete="off"
+            placeholder="Type or select a genre">
+          <div class="genre-dropdown" data-genre-dropdown hidden></div>
           <input type="hidden" name="genre" value="${attr(asGenres(b.genre).join(','))}">
         </div>
-        <small>Press Enter or comma to add each genre.</small>
+        <small>Press enter or comma to add new genre.</small>
       </div>
       <div class="field">
         <label>Notes</label>
@@ -904,9 +930,11 @@ function viewEdit(id) {
       </div>
     </form>
   `;
-    // genre picker
+
+  // genre picker
   const genreInput = $('[data-genre-input]');
   const genreTags = $('[data-genre-tags]');
+  const genreDropdown = $('[data-genre-dropdown]');
   const genreHidden = $('[name="genre"]');
   let selectedGenres = asGenres(b.genre);
 
@@ -925,23 +953,51 @@ function viewEdit(id) {
     const genre = value.trim().replace(/,$/, '').trim();
     if (!genre) return;
 
+    saveGenre(genre);
+
     if (!selectedGenres.some(g => g.toLowerCase() === genre.toLowerCase())) {
       selectedGenres.push(genre);
     }
 
     genreInput.value = '';
+    genreDropdown.hidden = true;
     renderGenreTags();
   };
+
+  const renderGenreDropdown = () => {
+    const query = genreInput.value.trim().toLowerCase();
+
+    const matches = allGenres().filter(genre =>
+      genre.toLowerCase().includes(query) &&
+      !selectedGenres.some(g => g.toLowerCase() === genre.toLowerCase())
+    );
+
+    genreDropdown.innerHTML = matches.map(genre => `
+      <button type="button" class="genre-option" data-select-genre="${attr(genre)}">
+        ${esc(genre)}
+      </button>
+    `).join('');
+
+    genreDropdown.hidden = matches.length === 0;
+  };
+
+  genreInput.addEventListener('input', renderGenreDropdown);
 
   genreInput.addEventListener('keydown', e => {
     if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault();
-      addGenre(genreInput.value);
+
+      const value = genreInput.value.trim();
+      if (value) addGenre(value);
+    } else if (e.key === 'Escape') {
+      genreDropdown.hidden = true;
     }
   });
 
-  genreInput.addEventListener('change', () => {
-    addGenre(genreInput.value);
+  genreDropdown.addEventListener('click', e => {
+    const option = e.target.closest('[data-select-genre]');
+    if (!option) return;
+    addGenre(option.dataset.selectGenre);
   });
 
   genreTags.addEventListener('click', e => {
@@ -952,7 +1008,15 @@ function viewEdit(id) {
     renderGenreTags();
   });
 
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.genre-picker')) {
+      genreDropdown.hidden = true;
+    }
+  });
+
   renderGenreTags();
+
+
   // segments
   $$('[data-status]').forEach(btn => btn.onclick = () => {
     $$('[data-status]').forEach(x => x.classList.remove('on'));
@@ -1790,7 +1854,13 @@ window._driveSignIn = async () => {
 
 // Push core — routes to whichever backend is active
 async function pushRemote() {
-  const doc = { version: 2, updatedAt: nowIso(), books: State.books, challenges: State.challenges };
+  const doc = {
+    version: 2,
+    updatedAt: nowIso(),
+    books: State.books,
+    challenges: State.challenges,
+    genres: State.genres || []
+  };
   await currentBackend().push(doc);
   State.dirty = false;
   persist();

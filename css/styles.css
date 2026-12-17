@@ -374,3 +374,79 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 @media (min-width: 700px) {
     .header h1 { text-align: left; padding-left: 4px; }
 }
+
+/* Genre picker */
+.genre-picker {
+  position: relative;
+}
+
+.genre-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.genre-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 20px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.genre-tag button {
+  border: 0;
+  background: none;
+  color: var(--text-soft);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+}
+
+.genre-picker input {
+  width: 100%;
+}
+
+.genre-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 180px;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0,0,0,.12);
+}
+
+.genre-dropdown[hidden] {
+  display: none;
+}
+
+.genre-option {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.genre-option:last-child {
+  border-bottom: 0;
+}
+
+.genre-option:hover {
+  background: var(--surface-2);
+}
