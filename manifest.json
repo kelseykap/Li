@@ -1,13 +1,13 @@
 {
-  "name": "Library",
-  "short_name": "Library",
-  "description": "Personal book tracker — read and TBR.",
+  "name": "Li",
+  "short_name": "Li",
+  "description": "Book tracker — read and TBR.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#fafaf7",
-  "theme_color": "#fafaf7",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "icons": [
     {
       "src": "./assets/images/icon-192.png",

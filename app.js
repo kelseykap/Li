@@ -511,6 +511,7 @@ const routes = [
   { re: /^#\/add$/, view: () => viewEdit(null) },
   { re: /^#\/stats$/, view: viewStats },
   { re: /^#\/challenges$/, view: viewChallenges },
+  { re: /^#\/challenge\/reorder$/, view: viewChallengeReorder },
   { re: /^#\/challenge\/new$/, view: () => viewChallengeEdit(null) },
   { re: /^#\/challenge\/([^/]+)\/edit$/, view: (m) => viewChallengeEdit(m[1]) },
   { re: /^#\/map$/, view: viewMap },
@@ -568,9 +569,16 @@ function viewLibrary() {
     <div class="search-row" id="toolbar"></div>
     <div id="bookListWrap"></div>
   `;
+  const savedSearch = sessionStorage.getItem('librarySearch');
+  if (savedSearch) {
+    State.search = savedSearch;
+    State.tool = 'search';
+    sessionStorage.removeItem('librarySearch');
+  }
+
+  renderToolbar();
   renderSyncBanner();
   renderFilters();
-  renderToolbar();
   renderBookList();
 }
 
@@ -703,7 +711,7 @@ function renderBookList() {
 function bookCard(b) {
   const showCorner = b.bookmarked || (b.status === 'read' && b.rating) || b.status === 'dnf';
   return `
-    <div class="book-card" onclick="location.hash='#/book/${attr(b.id)}'">
+    <div class="book-card" onclick="window.openBook('${attr(b.id)}')">
       ${coverHtml(b)}
       ${showCorner
         ? `<span class="corner">
@@ -725,7 +733,7 @@ function bookRow(b) {
     metaBits.push(asGenres(b.genre).map(esc).join(', '));
   }
   return `
-    <li class="book-row" onclick="location.hash='#/book/${attr(b.id)}'">
+    <li class="book-row" onclick="window.openBook('${attr(b.id)}')">
       ${coverHtml(b)}
       <div>
         <div class="title">${esc(b.title || '(untitled)')}</div>
@@ -755,7 +763,9 @@ function applyFilter(books) {
       (b.title || '').toLowerCase().includes(q) ||
       (b.author || '').toLowerCase().includes(q) ||
       asGenres(b.genre).some(g => g.toLowerCase().includes(q)) ||
-      (b.location || '').toLowerCase().includes(q)
+      (b.location || '').toLowerCase().includes(q) ||
+      (b.dateRead || '').startsWith(q) ||
+      (b.publicationDate || '').startsWith(q)
     );
   }
   // Base sorts produce a "natural" order. sortDir then reverses if 'asc'.
@@ -797,7 +807,7 @@ function viewDetail(id) {
   setHeader({
     title: '',
     back: true,
-    backHash: '#/',
+    backHash: sessionStorage.getItem('bookReturnTo') || '#/',
     right: `
       <button class="icon-btn ${b.bookmarked?'on-accent':''}" onclick="window._toggleBookmark('${attr(b.id)}')" aria-label="${b.bookmarked?'Remove bookmark':'Bookmark'}">
         <svg viewBox="0 0 24 24" class="${b.bookmarked?'filled':''}"><path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-3.5L6 21z"/></svg>
@@ -813,7 +823,9 @@ function viewDetail(id) {
   if (b.location) meta.push(['Location', esc(b.location)]);
   if (asGenres(b.genre).length) {
     meta.push(['Genre', asGenres(b.genre).map(g =>
-      `<span class="genre-tag genre-tag-display">${esc(g)}</span>`
+      `<span class="genre-tag genre-tag-display"
+        onclick="event.stopPropagation();window._searchGenre('${attr(g)}')"
+        title="Find books in this genre">${esc(g)}</span>`
     ).join(' ')]);
   }
   if (b.status === 'read' && b.rating) meta.push(['Rating', renderRating(b.rating, true)]);
@@ -832,7 +844,14 @@ function viewDetail(id) {
       ${b.quotes && b.quotes.length ? `<div class="section-h">Quotes</div><ul class="quotes">${b.quotes.map(q => `<li>${esc(q)}</li>`).join('')}</ul>` : ''}
     </div>`;
 }
+
+function openBook(id) {
+  sessionStorage.setItem('bookReturnTo', location.hash || '#/');
+  location.hash = `#/book/${id}`;
+}
+
 window._del = (id) => { deleteBook(id); toast('Deleted'); location.hash = '#/'; };
+
 window._toggleBookmark = (id) => {
   const b = getBook(id);
   if (!b) return;
@@ -840,6 +859,11 @@ window._toggleBookmark = (id) => {
   upsertBook(b);
   toast(b.bookmarked ? 'Bookmarked' : 'Bookmark removed');
   route();
+};
+
+window._searchGenre = (genre) => {
+  sessionStorage.setItem('librarySearch', genre);
+  location.hash = '#/';
 };
 
 function viewEdit(id) {
@@ -890,9 +914,9 @@ function viewEdit(id) {
         <div class="cover-preview">
           <div id="coverPrev">${coverHtml(b)}</div>
           <div class="col">
-            <input name="coverUrl" id="coverUrl" value="${attr(b.coverUrl||'')}" placeholder="https://...">
             <button type="button" onclick="window._findCovers()" id="fetchBtn">Find covers</button>
-            <div class="helper">Or paste any image URL above.</div>
+            <input name="coverUrl" id="coverUrl" value="${attr(b.coverUrl||'')}" placeholder="https://...">
+            <div class="helper">Optional paste image URL above.</div>
           </div>
         </div>
         <div id="coverPicker" style="display:none;margin-top:12px"></div>
@@ -921,13 +945,12 @@ function viewEdit(id) {
         </div>
       </div>
       <div class="field has-suggest">
-        <label>Location <span style="text-transform:none;color:var(--text-mute)">(setting of the book)</span></label>
+        <label>Location</label>
         <input name="location" id="locationInput" value="${attr(b.location||'')}" placeholder="e.g. Dublin, Ireland" autocomplete="off">
         <div class="suggest-list" id="locSuggest"></div>
-        <div class="helper">Geocoded for the map on save.</div>
       </div>
       <div class="field">
-        <label>Genre</label>
+        <label>Genres</label>
         <div class="genre-picker">
           <div class="genre-tags" data-genre-tags></div>
           <div class="genre-input-row">
@@ -938,7 +961,27 @@ function viewEdit(id) {
           <div class="genre-dropdown" data-genre-dropdown hidden></div>
           <input type="hidden" name="genre" value="${attr(asGenres(b.genre).join(','))}">
         </div>
-        <small>Press enter or comma to add new genre.</small>
+      </div>
+      <div class="field">
+        <label>Challenges</label>
+        <div class="challenge-book-options">
+          ${(State.challenges || [])
+            .filter(ch => ch.type === 'checklist')
+            .map(ch => {
+              const included = (ch.items || []).some(it =>
+                it.bookId === b.id ||
+                (!it.bookId && normTitle(it.text) === normTitle(b.title))
+              );
+
+              return `
+                <label>
+                  <input type="checkbox" name="challengeIds"
+                    value="${attr(ch.id)}" ${included ? 'checked' : ''}>
+                  ${esc(ch.name)}
+                </label>
+              `;
+            }).join('') || '<small>No checklist challenges yet.</small>'}
+        </div>
       </div>
       <div class="field">
         <label>Notes</label>
@@ -1197,6 +1240,29 @@ function viewEdit(id) {
       updated.lat = null; updated.lng = null;
     }
     upsertBook(updated);
+
+    const selectedChallengeIds = fd.getAll('challengeIds');
+
+    (State.challenges || []).forEach(ch => {
+      if (ch.type !== 'checklist') return;
+
+      ch.items = (ch.items || []).filter(it =>
+        it.bookId !== updated.id &&
+        !( !it.bookId && normTitle(it.text) === normTitle(updated.title) )
+      );
+
+      if (selectedChallengeIds.includes(ch.id)) {
+        ch.items.push({
+          bookId: updated.id,
+          text: updated.title,
+          done: false
+        });
+      }
+    });
+
+    State.dirty = true;
+    persist();
+    scheduleAutoSync();
     toast('Saved');
 
     if (returnTo) {
@@ -1397,13 +1463,13 @@ function viewStats() {
   // books per year — physical only
   const perYearBook = {};
   physicalAll.forEach(b => { const y = b.dateRead.slice(0, 4); perYearBook[y] = (perYearBook[y] || 0) + 1; });
-  const bookYears = Object.keys(perYearBook).sort();
+  const bookYears = Object.keys(perYearBook).sort((a, b) => b.localeCompare(a));
   const maxBook = Math.max(0, ...Object.values(perYearBook));
 
   // audiobooks per year
   const perYearAudio = {};
   audioAll.forEach(b => { const y = b.dateRead.slice(0, 4); perYearAudio[y] = (perYearAudio[y] || 0) + 1; });
-  const audioYears = Object.keys(perYearAudio).sort();
+  const audioYears = Object.keys(perYearAudio).sort((a, b) => b.localeCompare(a));
   const maxAudio = Math.max(0, ...Object.values(perYearAudio));
 
   // reading pace — physical, consecutive
@@ -1564,13 +1630,24 @@ const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 const _expandedCountries = new Set();
 
 window._toggleCountry = (chId, country) => {
+  const list = document.querySelector(
+    `.ch-card:has(.ch-country-list) .ch-country-list`
+  );
+  const scrollTop = list ? list.scrollTop : 0;
+
   const key = chId + '|' + country;
   if (_expandedCountries.has(key)) _expandedCountries.delete(key);
   else _expandedCountries.add(key);
+
   if (location.hash === '#/challenges') {
-    const scrollY = window.scrollY;
     route();
-    window.scrollTo(0, scrollY);
+
+    requestAnimationFrame(() => {
+      const newList = document.querySelector(
+        `.ch-card:has(.ch-country-list) .ch-country-list`
+      );
+      if (newList) newList.scrollTop = scrollTop;
+    });
   }
 };
 
@@ -1663,7 +1740,14 @@ function challengeProgress(ch) {
 function viewChallenges() {
   setHeader({
     title: 'Challenges',
-    right: `<a href="#/challenge/new" class="icon-btn" aria-label="New challenge"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></a>`
+    right: `
+      <a href="#/challenge/reorder" class="icon-btn" aria-label="Reorder challenges" title="Reorder challenges">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><path d="M8 3 5 6l3 3M16 15l3 3-3 3"/></svg>
+      </a>
+      <a href="#/challenge/new" class="icon-btn" aria-label="New challenge">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </a>
+    `
   });
   const list = State.challenges || [];
   const banner = `<div id="syncBanner" class="sync-banner"></div>`;
@@ -1717,7 +1801,7 @@ function challengeCard(ch) {
                 ${isOpen ? `
                   <ul class="country-books">
                     ${c.books.slice().sort((a, b) => (b.dateRead||'').localeCompare(a.dateRead||'')).map(b => `
-                      <li onclick="event.stopPropagation();location.hash='#/book/${attr(b.id)}'">
+                      <li onclick="event.stopPropagation();window.openBook('${attr(b.id)}')">
                         <span class="mark">${b.status==='read'?'✓':b.status==='dnf'?'×':'·'}</span>
                         <span class="title">${esc(b.title)}</span>
                         <span class="sub">${b.dateRead ? fmtDate(b.dateRead) : b.status.toUpperCase()}</span>
@@ -1732,7 +1816,7 @@ function challengeCard(ch) {
       body = p.list.length
         ? `<ul class="ch-list">
             ${p.list.slice(0, 20).map(b => `
-              <li onclick="event.stopPropagation();location.hash='#/book/${attr(b.id)}'">
+              <li onclick="event.stopPropagation();window.openBook('${attr(b.id)}')">
                 <span class="mark">${b.status==='read'?'✓':'·'}</span>
                 <span class="title">${esc(b.title)}</span>
                 <span class="ch-status-pill ${b.status==='read'?'read':b.status==='dnf'?'dnf':''}">${b.status==='read'?'read':b.status==='dnf'?'dnf':'tbr'}</span>
@@ -1757,6 +1841,83 @@ function challengeCard(ch) {
       ${p.total ? `<div class="ch-bar"><div style="width:${pct}%"></div></div>` : ''}
       ${body}
     </div>`;
+}
+
+function viewChallengeReorder() {
+  setHeader({
+    title: 'Reorder challenges',
+    back: true,
+    backHash: '#/challenges'
+  });
+
+  const list = State.challenges || [];
+
+  $('#app').innerHTML = `
+    <div class="reorder-instructions">
+      Drag the handles to change the order.
+    </div>
+    <div id="challengeReorderList">
+      ${list.map(ch => `
+        <div class="challenge-reorder-row" data-id="${attr(ch.id)}">
+          <span class="drag-handle" aria-label="Drag to reorder">☰</span>
+          <span class="challenge-reorder-name">${esc(ch.name)}</span>
+        </div>
+      `).join('')}
+    </div>
+  `;
+
+  const container = $('#challengeReorderList');
+  let dragging = null;
+
+  container.addEventListener('pointerdown', e => {
+    const handle = e.target.closest('.drag-handle');
+    if (!handle) return;
+
+    dragging = handle.closest('.challenge-reorder-row');
+    dragging.classList.add('dragging');
+    handle.setPointerCapture(e.pointerId);
+  });
+
+  container.addEventListener('pointermove', e => {
+    if (!dragging) return;
+
+    const target = document.elementFromPoint(e.clientX, e.clientY)
+      ?.closest('.challenge-reorder-row');
+
+    if (!target || target === dragging) return;
+
+    const rect = target.getBoundingClientRect();
+    const insertAfter = e.clientY > rect.top + rect.height / 2;
+
+    container.insertBefore(
+      dragging,
+      insertAfter ? target.nextSibling : target
+    );
+  });
+
+  container.addEventListener('pointerup', () => {
+    if (!dragging) return;
+
+    dragging.classList.remove('dragging');
+
+    const orderedIds = [...container.querySelectorAll('.challenge-reorder-row')]
+      .map(row => row.dataset.id);
+
+    State.challenges = orderedIds.map(id =>
+      State.challenges.find(ch => ch.id === id)
+    ).filter(Boolean);
+
+    State.dirty = true;
+    persist();
+    scheduleAutoSync();
+
+    dragging = null;
+  });
+
+  container.addEventListener('pointercancel', () => {
+    if (dragging) dragging.classList.remove('dragging');
+    dragging = null;
+  });
 }
 
 function viewChallengeEdit(id) {
@@ -1933,6 +2094,8 @@ function viewChallengeEdit(id) {
   renderChallengeBooks();
 }
 
+window.openBook = openBook;
+
 window._saveChallenge = () => {
   const form = $('#chForm');
   if (!form.reportValidity()) return;
@@ -1984,7 +2147,9 @@ window._toggleChecklistItem = (chId, idx) => {
   if (location.hash === '#/challenges') {
     const scrollY = window.scrollY;
     route();
-    window.scrollTo(0, scrollY);
+    requestAnimationFrame(() => {
+      window.scrollTo(0, scrollY);
+    });
   }
 };
 
